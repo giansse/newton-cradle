@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <title>Newton's Cradle — 互動示範 (p5.js)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: "Arial", "Microsoft JhengHei", sans-serif; margin: 12px; background: #fafafa; color: #222; }
+    h1 { font-size: 20px; margin: 0 0 8px 0; }
+    #container { max-width: 980px; margin: 0 auto; }
+    #controls { display:flex; flex-wrap: wrap; gap:12px; align-items:center; margin-bottom:10px; }
+    .ctrl { display:flex; gap:8px; align-items:center; }
+    .ctrl label { font-size:14px; }
+    input[type=range] { width: 220px; }
+    button { padding:6px 10px; font-size:14px; cursor:pointer; }
+    #sketch-container { border-radius:6px; background:#fff; box-shadow: 0 1px 6px rgba(0,0,0,0.08); padding:8px; }
+    p.hint { font-size:13px; color:#444; margin-top:8px }
+    footer { margin-top:14px; font-size:12px; color:#666; }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <h1>牛頓擺互動示範（純前端 — p5.js）</h1>
+
+    <div id="controls">
+      <div class="ctrl">
+        <label>角度: <span id="angleValue">30°</span></label>
+        <input id="angleRange" type="range" min="-90" max="90" value="30" step="1">
+      </div>
+
+      <div class="ctrl">
+        <label>第幾顆: <span id="ballValue">1</span></label>
+        <input id="ballRange" type="range" min="1" max="5" value="1" step="1">
+      </div>
+
+      <div class="ctrl">
+        <button id="resetBtn">重設並開始</button>
+        <button id="playBtn">暫停</button>
+      </div>
+    </div>
+
+    <div id="sketch-container"></div>
+
+    <p class="hint">
+      操作說明：調整「角度」與「第幾顆」，再按「重設並開始」來用新參數啟動模擬。按「暫停」可暫停／繼續。
+    </p>
+
+    <footer>
+      說明：本模擬用簡單的碰撞處理（線速度互換）模擬牛頓擺的動量傳遞，雖非完全精確但能產生直觀效果。
+    </footer>
+  </div>
+
+  <!-- p5.js (使用 CDN) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.4.0/p5.min.js"></script>
+
+  <script>
+  // -------------------------
+  // 參數（物理使用「公尺」；繪圖把公尺轉成像素）
+  // -------------------------
+  const n = 5;               // 球數
+  const L_m = 1.5;           // 擺長（公尺）
+  const ball_spacing_m = 0.3;// 懸吊點間距（公尺）
+  const R_m = 0.05;          // 球半徑（公尺）
+  const g = 9.81;            // 重力加速度 m/s^2
+
+  // 尺度（把公尺轉成像素）
+  const pxPerMeter = 150;    // 1 m = 150 px (看畫布大小可調)
+  const L_px = L_m * pxPerMeter;
+  const ball_spacing_px = ball_spacing_m * pxPerMeter;
+  const R_px = R_m * pxPerMeter;
+
+  // 模擬狀態
+  let theta = new Array(n).fill(0);  // 弧度
+  let omega = new Array(n).fill(0);  // 角速度 (rad/s)
+
+  // 固定步長模擬（更穩定）
+  const SIM_DT = 0.005;  // 每次模擬步長 (秒)
+  let accumulator = 0;
+  let lastTime = 0;
+  let running = true;
+
+  // DOM 元素
+  const angleRange = document.getElementById('angleRange');
+  const angleValue = document.getElementById('angleValue');
+  const ballRange = document.getElementById('ballRange');
+  const ballValue = document.getElementById('ballValue');
+  const resetBtn = document.getElementById('resetBtn');
+  const playBtn = document.getElementById('playBtn');
+
+  // 更新顯示文字
+  angleValue.textContent = angleRange.value + '°';
+  ballValue.textContent = ballRange.value;
+
+  angleRange.addEventListener('input', () => { angleValue.textContent = angleRange.value + '°'; });
+  ballRange.addEventListener('input', () => { ballValue.textContent = ballRange.value; });
+
+  // 初始化：把所有角度設為 0，並把選的那顆拉到指定角度（弧度）
+  function initState(initAngleRad = Math.PI/6, initBallIndex = 0){
+    for (let i=0;i<n;i++){ theta[i]=0; omega[i]=0; }
+    theta[initBallIndex] = initAngleRad;
+  }
+
+  // 物理一步（固定 dt）
+  function physicsStep(){
+    // 1) 計算角加速度、更新角速度
+    for (let i=0;i<n;i++){
+      const domega = - (g / L_m) * Math.sin(theta[i]); // 單擺方程
+      omega[i] += domega * SIM_DT;
+    }
+    // 2) 更新角度
+    for (let i=0;i<n;i++){
+      theta[i] += omega[i] * SIM_DT;
+    }
+    // 3) 處理碰撞（用線速度互換法）
+    const x0_m = new Array(n);
+    const x_m = new Array(n);
+    const v_m = new Array(n);
+    for (let i=0;i<n;i++){
+      x0_m[i] = - (n-1) * ball_spacing_m / 2 + i * ball_spacing_m;       // 吊點位置（公尺）
+      x_m[i] = x0_m[i] + L_m * Math.sin(theta[i]);                       // 球心水平位置（公尺）
+      v_m[i] = L_m * omega[i] * Math.cos(theta[i]);                      // 線速度（m/s）
+    }
+    // 相鄰球碰撞判斷並處理
+    for (let i=0;i<n-1;i++){
+      const dist = x_m[i+1] - x_m[i];
+      const rel_v = v_m[i+1] - v_m[i];
+      if (dist <= 2*R_m && rel_v < 0){
+        // 互換線速度（簡單完全彈性、等質量）
+        const vi = v_m[i], vj = v_m[i+1];
+        v_m[i] = vj; v_m[i+1] = vi;
+        // 把線速度換回角速度（omega = v / (L cosθ)）避免 cosθ 太小
+        const eps = 1e-6;
+        const cos_i = Math.cos(theta[i]);
+        const cos_j = Math.cos(theta[i+1]);
+        if (Math.abs(cos_i) > eps) omega[i] = v_m[i] / (L_m * cos_i);
+        if (Math.abs(cos_j) > eps) omega[i+1] = v_m[i+1] / (L_m * cos_j);
+      }
+    }
+  }
+
+  // ---------- p5.js 部分 ----------
+  let centerX, anchorY;
+  function setup(){
+    const canvas = createCanvas(900, 420);
+    canvas.parent('sketch-container');
+    centerX = width/2;
+    anchorY = 80;
+    // 依 UI 初始設定建立狀態
+    initState(radians(parseFloat(angleRange.value)), parseInt(ballRange.value)-1);
+    lastTime = millis()/1000;
+    frameRate(60);
+  }
+
+  function draw(){
+    background(255);
+    // 固定步長模擬（跟真實時間同步）
+    let now = millis()/1000;
+    let delta = now - lastTime;
+    lastTime = now;
+    if (running) {
+      accumulator += delta;
+      while (accumulator >= SIM_DT){
+        physicsStep();
+        accumulator -= SIM_DT;
+      }
+    }
+
+    // 畫出每個吊點與線、球
+    stroke(0); strokeWeight(2);
+    const x0_px = new Array(n);
+    for (let i=0;i<n;i++){
+      x0_px[i] = centerX - (n-1) * ball_spacing_px / 2 + i * ball_spacing_px;
+      // 吊點小圓點
+      fill(0); noStroke();
+      ellipse(x0_px[i], anchorY, 6, 6);
+    }
+
+    // 線與球
+    for (let i=0;i<n;i++){
+      const x1 = x0_px[i] + L_px * Math.sin(theta[i]);
+      const y1 = anchorY + L_px * Math.cos(theta[i]);
+      stroke(0); strokeWeight(2); line(x0_px[i], anchorY, x1, y1);
+      fill(70,130,180); noStroke(); ellipse(x1, y1, R_px*2, R_px*2);
+    }
+
+    // 底部文字說明
+    noStroke(); fill(30); textSize(14);
+    text(`角度：${angleRange.value}°   第 ${ballRange.value} 顆   （按「重設並開始」）`, 8, height - 10);
+  }
+
+  // UI 按鈕事件
+  resetBtn.addEventListener('click', () => {
+    const angleDeg = parseFloat(angleRange.value);
+    const ballIdx = parseInt(ballRange.value) - 1;
+    initState(radians(angleDeg), ballIdx);
+    running = true;
+    playBtn.textContent = '暫停';
+    // reset time accumulators，避免一開始 delta 太大
+    lastTime = millis()/1000; accumulator = 0;
+  });
+
+  playBtn.addEventListener('click', () => {
+    running = !running;
+    playBtn.textContent = running ? '暫停' : '繼續';
+    lastTime = millis()/1000; // 避免時間跳動
+  });
+
+  // 小工具：deg->rad
+  function radians(deg){ return deg * Math.PI / 180; }
+  </script>
+</body>
+</html>
